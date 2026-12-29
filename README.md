@@ -55,7 +55,7 @@ They appear under **Your Decks** the next time the game opens. Up to 24 decks an
 
 ## Install
 
-Extract `q2-charade.zip` to the root of the SD card, so it holds `.charade/q2app`, then open **Library → Games → Charades**.
+Extract `q2-charade.zip` from the [latest release](https://github.com/lampsonlnguyen/q2-charade/releases/latest) to the root of the SD card, so it holds `.charade/q2app`, then open **Library → Games → Charades**.
 
 ## Root access
 
@@ -75,7 +75,7 @@ python3 tests/run_mips.py dist/.charade   # the Q2 program on an emulated CPU (p
 - `src/app.c`: rules and controls. `src/draw.c`: the screens. `src/platform_q2.c`: the Q2 itself.
 - `gen/`: letters and pictures, drawn by `tools/gen_art.py` and committed.
 
-Every push is tested and built by GitHub Actions. Push a new tag such as `v1.0.0` to publish a release.
+Every push is tested and built by GitHub Actions. To publish a release, change `VERSION` (and `docs/release-notes.md`) on `main`.
 
 ## Credits
 
