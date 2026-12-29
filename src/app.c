@@ -351,7 +351,7 @@ int menu_count(const struct app *app)
     case RESULTS: return (app->team_game ? 1 : 2) + app->count;
     case TEAM_SETUP: return 3;
     case BOARD: return app->turn < app->saved.teams * app->saved.rounds ? 3 : 2;
-    case SETTINGS: return 6;
+    case SETTINGS: return 7;
     default: return 0;
     }
 }
@@ -366,7 +366,7 @@ const char *menu_label(const struct app *app, int row, const char **value)
     static const char *const again[] = {"Play Again", "Pick a Deck"};
     static const char *const setup[] = {"Teams", "Rounds", "Pick a Deck"};
     static const char *const settings[] = {"Round Time", "Clues", "Passing", "Golden Cards",
-                                           "Screen Taps", "Reset Played Words"};
+                                           "Screen Taps", "Buzzer", "Reset Played Words"};
     *value = 0;
     switch (app->mode) {
     case HOME: return home[row];
@@ -383,7 +383,8 @@ const char *menu_label(const struct app *app, int row, const char **value)
         case 2: *value = app->saved.costs ? "Costs 1" : "Free"; break;
         case 3: *value = app->saved.gold ? "Worth 2" : "Off"; break;
         case 4: *value = app->saved.taps ? "On" : "Off"; break;
-        case 5: {
+        case 5: *value = app->saved.quiet ? "Off" : "On"; break;
+        case 6: {
             int used = 0;
             for (int i = 0; i < WORDS && !used; ++i)
                 used = bit(app->saved.used, i);
@@ -402,10 +403,16 @@ void menu_rows(const struct app *app, int *top, int *height)
 {
     switch (app->mode) {
     case HOME: *top = 122, *height = 45; break;
-    case SETTINGS: *top = 60, *height = 40; break;
+    case SETTINGS: *top = 56, *height = 35; break;
     case BOARD: *top = 306 - 38 * menu_count(app), *height = 38; break;
     default: *top = 122, *height = 50; break;
     }
+}
+
+static void cue(struct app *app, int what)
+{
+    if (!app->saved.quiet)
+        app->cue = what;
 }
 
 static void go(struct app *app, enum mode mode)
@@ -452,6 +459,7 @@ static void start_round(struct app *app)
     app->left = seconds(app) * 1000;
     app->step = COUNT_MS;
     app->wheel_spent = 0;
+    cue(app, TICK);
     go(app, COUNT);
 }
 
@@ -459,6 +467,7 @@ static void end_round(struct app *app)
 {
     app->flash = 0;
     app->step = SPLASH_MS;
+    cue(app, BUZZER);
     go(app, TIME_UP);
 }
 
@@ -471,6 +480,7 @@ static void answer(struct app *app, int state)
     app->open = 0;
     app->flash = state;
     app->flash_ms = TURN_MS;
+    cue(app, state == RIGHT ? CORRECT : PASS);
 }
 
 /* Results are left: what they came to, corrections included, counts now. */
@@ -593,6 +603,10 @@ static void choose(struct app *app)
         case 3: s->gold ^= 1; break;
         case 4: s->taps ^= 1; break;
         case 5:
+            s->quiet ^= 1;
+            cue(app, CORRECT); /* so turning it on is heard */
+            break;
+        case 6:
             for (unsigned i = 0; i < sizeof s->used / sizeof *s->used; ++i)
                 s->used[i] = 0;
             for (unsigned i = 0; i < sizeof app->own_seen / sizeof *app->own_seen; ++i)
@@ -860,11 +874,15 @@ int app_tick(struct app *app, u32 now)
         if (app->step <= 0) {
             go(app, PLAY);
             app->input_at = now;
+            cue(app, START);
             if (!deal(app))
                 end_round(app);
             return 1;
         }
-        return changed | ((before + 999) / 1000 != (app->step + 999) / 1000);
+        if ((before + 999) / 1000 == (app->step + 999) / 1000)
+            return changed;
+        cue(app, TICK);
+        return 1;
     }
     if (app->mode == TIME_UP) {
         app->step -= passed;
@@ -891,6 +909,9 @@ int app_tick(struct app *app, u32 now)
             end_round(app);
             return 1;
         }
+        /* the last five seconds are heard, unless an answer just was */
+        if (app->left <= 5000 && (before + 999) / 1000 != (app->left + 999) / 1000 && !app->flash)
+            cue(app, TICK);
         /* the clock's digits, and its bar at 240 px */
         changed |= (before + 999) / 1000 != (app->left + 999) / 1000 ||
                    before * 6 / (seconds(app) * 25) != app->left * 6 / (seconds(app) * 25);
@@ -915,7 +936,7 @@ void app_init(struct app *app, u32 seed)
 void app_saved(struct app *app, const struct saved *s)
 {
     if (s->magic != MAGIC || s->time >= TIMES || s->costs > 1 || s->act > 1 || s->taps > 1 || s->gold > 1 ||
-        s->teams < 2 || s->teams > TEAMS_MAX || s->rounds < 1 || s->rounds > 5)
+        s->quiet > 1 || s->teams < 2 || s->teams > TEAMS_MAX || s->rounds < 1 || s->rounds > 5)
         return;
     u32 decks = app->saved.decks;
     if (s->decks == decks) {
@@ -928,6 +949,7 @@ void app_saved(struct app *app, const struct saved *s)
     app->saved.act = s->act;
     app->saved.taps = s->taps;
     app->saved.gold = s->gold;
+    app->saved.quiet = s->quiet;
     app->saved.teams = s->teams;
     app->saved.rounds = s->rounds;
 }

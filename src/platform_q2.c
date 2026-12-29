@@ -15,13 +15,15 @@ __asm__(".text\n.set noreorder\n.globl sc\nsc:\n"
         "lw $4, 0($29)\naddiu $5, $29, 4\nli $8, -8\nand $29, $29, $8\naddiu $29, $29, -32\n"
         "jal q2_main\nnop\nmove $4, $2\nli $2, 4246\nsyscall\n1: b 1b\nnop\n.set reorder\n");
 
-enum { SYS_read = 4003, SYS_write = 4004, SYS_open = 4005, SYS_close = 4006, SYS_unlink = 4010,
+enum { SYS_fork = 4002, SYS_setuid = 4023, SYS_setgid = 4046, SYS_geteuid = 4049, SYS_setgroups = 4081,
+       SYS_nanosleep = 4166, SYS_send = 4178, SYS_socketpair = 4184, SYS_prctl = 4192, SYS_exit = 4246,
+       SYS_read = 4003, SYS_write = 4004, SYS_open = 4005, SYS_close = 4006, SYS_unlink = 4010,
        SYS_rename = 4038, SYS_mkdir = 4039, SYS_ioctl = 4054, SYS_mmap = 4090, SYS_munmap = 4091,
        SYS_fsync = 4118, SYS_bind = 4169, SYS_recv = 4175, SYS_socket = 4183, SYS_poll = 4188,
        SYS_getdents64 = 4219, SYS_clock_gettime = 4263 };
 enum { FBIOGET_VSCREENINFO = 0x4600, FBIOGET_FSCREENINFO = 0x4602, FBIOPAN_DISPLAY = 0x4606 };
 enum { O_WRONLY = 1, O_RDWR = 2, O_CREAT = 0x100, O_TRUNC = 0x200, O_DIRECTORY = 0x10000,
-       O_CLOEXEC = 0x80000, MSG_DONTWAIT = 0x40, EINTR = 4 };
+       O_CLOEXEC = 0x80000, MSG_DONTWAIT = 0x40, MSG_NOSIGNAL = 0x4000, EINTR = 4 };
 
 #define INPUT_SOCKET "/tmp/q2-charade.input.sock"
 #define SEEN_FILE "/tmp/q2-addon.seen"
@@ -145,6 +147,77 @@ static void load_own_decks(void)
     }
 }
 
+/* ---- the buzzer ----
+ *
+ * The Q2's own speaker is a buzzer that the X2000's MCU clicks when "buzzer" is written to /dev/mcu,
+ * and only root may open that. So q2app asks for root, and this opens the buzzer, gives root up for
+ * good, and only then goes on: no file, socket or input is touched before that. The buzzer goes to a
+ * helper process that holds nothing else, as a click waits on the MCU and the clock mustn't. */
+enum { APP_UID = 1000, GID_VIDEO = 28, NO_NEW_PRIVS = 38, MCU_TIMEOUT_US = 300000 };
+#define MCU_WRITE 0x80044d76u
+
+static int clicker = -1; /* our end of the helper's socket */
+
+static int drop_root(void)
+{
+    static const unsigned groups[] = {GID_VIDEO};
+    if (sc(SYS_geteuid, 0, 0, 0, 0, 0, 0) != 0)
+        return 1;
+    return !sc(SYS_setgroups, 1, (long)groups, 0, 0, 0, 0) && !sc(SYS_setgid, APP_UID, 0, 0, 0, 0, 0) &&
+           !sc(SYS_setuid, APP_UID, 0, 0, 0, 0, 0) && !sc(SYS_prctl, NO_NEW_PRIVS, 1, 0, 0, 0, 0) &&
+           sc(SYS_geteuid, 0, 0, 0, 0, 0, 0) == APP_UID;
+}
+
+static void click_cues(int mcu, int cues) /* the helper: ends when the game does */
+{
+    static const struct { unsigned char clicks, gap_ms; } patterns[CUES] = {
+        [TICK] = {1, 0}, [START] = {3, 60}, [CORRECT] = {2, 80}, [PASS] = {1, 0}, [BUZZER] = {8, 45}};
+    struct { const char *data; int size; unsigned timeout; } click = {"buzzer", 7, MCU_TIMEOUT_US};
+    unsigned char cue;
+    long n;
+    while ((n = sc(SYS_read, cues, (long)&cue, 1, 0, 0, 0)) == 1 || n == -EINTR) {
+        if (n != 1 || cue >= CUES)
+            continue;
+        for (int i = 0; i < patterns[cue].clicks; ++i) {
+            long pause[2] = {0, patterns[cue].gap_ms * 1000000L};
+            if (i)
+                sc(SYS_nanosleep, (long)pause, 0, 0, 0, 0, 0);
+            if (sc(SYS_ioctl, mcu, (long)MCU_WRITE, (long)&click, 0, 0, 0) <= 0)
+                break;
+        }
+    }
+}
+
+static void start_clicker(int mcu, int fb)
+{
+    int ends[2];
+    if (mcu < 0)
+        return; /* no root, or no buzzer: the game is silent */
+    if (!sc(SYS_socketpair, 1, 2, 0, (long)ends, 0, 0)) { /* AF_UNIX, MIPS SOCK_STREAM */
+        long pid = sc(SYS_fork, 0, 0, 0, 0, 0, 0);
+        if (!pid) {
+            sc(SYS_close, fb, 0, 0, 0, 0, 0);
+            sc(SYS_close, ends[0], 0, 0, 0, 0, 0);
+            click_cues(mcu, ends[1]);
+            sc(SYS_exit, 0, 0, 0, 0, 0, 0);
+        }
+        sc(SYS_close, ends[1], 0, 0, 0, 0, 0);
+        if (pid > 0)
+            clicker = ends[0];
+        else
+            sc(SYS_close, ends[0], 0, 0, 0, 0, 0);
+    }
+    sc(SYS_close, mcu, 0, 0, 0, 0, 0);
+}
+
+static void click(void)
+{
+    unsigned char cue = (unsigned char)app.cue;
+    app.cue = NO_CUE;
+    if (clicker >= 0 && cue)
+        sc(SYS_send, clicker, (long)&cue, 1, MSG_DONTWAIT | MSG_NOSIGNAL, 0, 0);
+}
+
 static int bind_input(void)
 {
     struct { unsigned short family; char path[108]; } address = {1, INPUT_SOCKET};
@@ -244,9 +317,14 @@ static void show(u32 *to, unsigned stride)
 
 int q2_main(int argc, char **argv)
 {
+    /* The two devices, then never root again. */
+    int fb = (int)sc(SYS_open, (long)"/dev/fb0", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
+    int mcu = (int)sc(SYS_open, (long)"/dev/mcu", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
+    if (!drop_root())
+        return 126;
+    start_clicker(mcu, fb);
     q2_app_dir_init(argc, argv);
     unsigned var[40], fix[17];
-    int fb = (int)sc(SYS_open, (long)"/dev/fb0", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
     if (fb < 0 || sc(SYS_ioctl, fb, FBIOGET_VSCREENINFO, (long)var, 0, 0, 0) ||
         sc(SYS_ioctl, fb, FBIOGET_FSCREENINFO, (long)fix, 0, 0, 0))
         return 1;
@@ -318,6 +396,8 @@ int q2_main(int argc, char **argv)
                 redraw |= app_input(&app, message, now);
             }
         }
+        if (app.cue)
+            click();
         if (app_busy(&app) && now - awake > 30000) {
             stay_awake();
             awake = now;

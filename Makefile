@@ -7,7 +7,7 @@ Q2_FLAGS = --target=mipsel-linux-gnu -march=mips32r2 -mabi=32 -mfp64 -mnan=2008 
 	-fno-unwind-tables -fno-asynchronous-unwind-tables
 OBJECTS = build/app.o build/draw.o build/platform_q2.o
 HEADERS = src/app.h src/q2_app_dir_fs.h build/decks.h gen/font.h gen/emoji.h
-SHOTS = home decks mix ready play correct results winner decks-light
+SHOTS = settings home decks mix ready play correct results winner decks-light
 CARD = dist/.charade
 FILES = $(addprefix $(CARD)/,q2-charade q2app LICENSE.txt icon.png icon-40.png pane.png)
 

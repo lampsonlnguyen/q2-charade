@@ -19,12 +19,14 @@ enum { MIX_ALL = DECKS, MIX_FAMILY, MIX_SURPRISE, MIX_MINE, ADD_OWN, OWN = 200 }
 enum mode { HOME, DECK_LIST, READY, COUNT, PLAY, TIME_UP, PAUSE, RESULTS, TEAM_SETUP, BOARD, SETTINGS,
             HELP, OWN_HELP, EXIT };
 enum state { OPEN, RIGHT, PASSED };
+enum cue { NO_CUE, TICK, START, CORRECT, PASS, BUZZER, CUES }; /* what the Q2's buzzer clicks */
 
 /* The save file, as it is on the card */
 struct saved {
     u32 magic, decks;                /* decks: a hash of the built-in words */
     u8 time, costs, act, taps, gold; /* settings */
-    u8 teams, rounds, unused;
+    u8 teams, rounds;
+    u8 quiet;                        /* the buzzer is off */
     u8 best[PICKS][TIMES];           /* by deck or mix, and round time */
     u32 mix[(DECKS + 31) / 32];
     u32 used[(WORDS + 31) / 32];
@@ -62,6 +64,7 @@ struct app {
     int count, open;                 /* cards dealt; the last is on screen */
     int left, step;                  /* ms: of the round; of a countdown or splash */
     int flash, flash_ms;             /* the answer being shown */
+    int cue;                         /* for the platform to click and clear */
     int new_best;
 
     int team_game, turn, score[TEAMS_MAX];

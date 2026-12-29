@@ -36,9 +36,9 @@ The Q2 has no motion sensor, so there is no tilting. These controls work without
 | Return | Pause | Back |
 | Hold Return | Close the app | Close the app |
 
-Your music keeps playing, and Play/Pause and the side buttons still control it. The game makes no sound of its own.
+Your music keeps playing, and Play/Pause and the side buttons still control it. The game's own sound is the Q2's buzzer, clicking through the case: the countdown, one click for a pass, two for a correct answer, each of the last five seconds, and a rattle when time is up. It works alongside music and with headphones in. Turn it off in Settings.
 
-**Settings**: round time (30 seconds to 3 minutes, or no limit), clues (say anything, or act only), whether a pass costs a point, golden cards worth two, screen taps, and a reset for played words. Light and dark follow Q2 Pod.
+**Settings**: round time (30 seconds to 3 minutes, or no limit), clues (say anything, or act only), whether a pass costs a point, golden cards worth two, screen taps, the buzzer, and a reset for played words. Light and dark follow Q2 Pod.
 
 ## Your own decks
 
@@ -56,6 +56,10 @@ They appear under **Your Decks** the next time the game opens. Up to 24 decks an
 ## Install
 
 Extract `q2-charade.zip` to the root of the SD card, so it holds `.charade/q2app`, then open **Library → Games → Charades**.
+
+## Root access
+
+Only root may open the buzzer (`/dev/mcu`), so `q2app` says `root=1`. The program opens the screen and the buzzer, then becomes Q2 Pod's ordinary app user for good, before it reads a file, takes input or does anything else. The buzzer is handed to a small helper process that holds nothing else and ends with the game. The game changes nothing outside its own folder and never uses the network. Without root it plays the same, silently.
 
 ## Build
 

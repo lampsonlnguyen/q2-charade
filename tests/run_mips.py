@@ -18,8 +18,9 @@ open(CARD + '/q2-charade', 'w').close()
 
 
 class Run:
-    def __init__(self, script):
-        """script: (ms to wait, message) pairs"""
+    def __init__(self, script, uid=0, cues=None):
+        """script: (ms to wait, message) pairs. cues: be the buzzer's helper, sent these."""
+        self.uid, self.cues, self.sent, self.clicks, self.steps = uid, cues, b'', 0, []
         self.now, self.script, self.files, self.next_fd = 1000, list(script), {}, 10
         self.at, self.pans, self.frames, self.code, self.log = self.now, 0, [], None, []
         uc = self.uc = Uc(UC_ARCH_MIPS, UC_MODE_32 | UC_MODE_LITTLE_ENDIAN)
@@ -86,8 +87,11 @@ class Run:
             uc.emu_stop()
         elif n == 4005:
             p, fd = self.path(a), self.next_fd
-            if p == '/dev/fb0':
-                f = 'fb'
+            assert self.uid or p.startswith('/dev/'), f'{p} opened as root'
+            if p == '/dev/mcu' and self.uid:
+                raise OSError(errno.EACCES, '')
+            if p in ('/dev/fb0', '/dev/mcu'):
+                f = p[5:]
             elif b & 0x10000:
                 names = ['.', '..'] + sorted(os.listdir(p), reverse=True)
                 f = b''
@@ -106,7 +110,10 @@ class Run:
             if hasattr(f, 'close'):
                 f.close()
         elif n == 4003:
-            data = self.files[a].read(c)
+            if self.files[a] == 'cues':
+                data, self.cues = self.cues[:1], self.cues[1:]
+            else:
+                data = self.files[a].read(c)
             uc.mem_write(b, data)
             return len(data)
         elif n == 4004:
@@ -124,6 +131,32 @@ class Run:
             data, self.files[a][0] = self.files[a][0], b''
             uc.mem_write(b, data)
             return len(data)
+        elif n == 4049:
+            return self.uid
+        elif n in (4081, 4046, 4023, 4192):
+            self.steps.append(n)
+            if n == 4023:
+                assert self.uid == 0
+                self.uid = a
+        elif n == 4184:
+            assert self.uid
+            self.files[self.next_fd], self.files[self.next_fd + 1] = 'ours', 'cues'
+            uc.mem_write(d, struct.pack('<2I', self.next_fd, self.next_fd + 1))
+            self.next_fd += 2
+        elif n == 4002:
+            assert 'socket' not in self.files.values()
+            return 99 if self.cues is None else 0
+        elif n == 4178:
+            assert self.files[a] == 'ours'
+            self.sent += bytes(uc.mem_read(b, c))
+            return c
+        elif n == 4166:
+            pass
+        elif n == 4054 and self.files[a] == 'mcu':
+            data, size, timeout = struct.unpack('<3I', uc.mem_read(c, 12))
+            assert b == 0x80044d76 and bytes(uc.mem_read(data, size)) == b'buzzer\0' and timeout == 300000
+            self.clicks += 1
+            return size
         elif n == 4054:
             if b == 0x4600:
                 var = [0] * 40
@@ -141,6 +174,7 @@ class Run:
         elif n == 4090:
             return FB
         elif n == 4183:
+            assert self.uid
             self.files[self.next_fd] = 'socket'
             self.next_fd += 1
             return self.next_fd - 1
@@ -182,8 +216,14 @@ assert run.code == 0, run.code
 assert 'save' in run.log and os.path.getsize(CARD + '/userdata/state') > 500
 assert os.path.exists(CARD + '/outside_tmp_q2-addon.seen')
 assert not os.path.exists(CARD + '/userdata/state.new')
-again = Run(press(100, RETURN))
-assert again.code == 0
+assert run.uid == 1000 and run.steps == [4081, 4046, 4023, 4192] and 'mcu' not in run.files.values()
+TICK, START, CORRECT, PASS, BUZZER = 1, 2, 3, 4, 5
+assert list(run.sent) == [TICK] * 3 + [START, CORRECT, PASS] + [TICK] * 5 + [BUZZER], list(run.sent)
+helper = Run([], cues=run.sent)
+assert helper.code == 0 and helper.clicks == 3 + 3 + 2 + 1 + 5 + 8, helper.clicks
+assert 'fb' not in helper.files.values() and 'ours' not in helper.files.values()
+again = Run(press(100, RETURN), uid=1000)  # started without root: silent, and it still plays
+assert again.code == 0 and again.uid == 1000 and not again.sent
 print(f'The Q2 program ran: {run.pans} frames, saved and started again')
 if len(sys.argv) > 2:
     from PIL import Image

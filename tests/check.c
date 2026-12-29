@@ -137,14 +137,18 @@ static void check_round(void)
     open_deck(0);
     shot("ready");
     centre();
+    assert(app.cue == TICK);
+    app.cue = 0;
     pass_time(500);
+    assert(!app.cue);
     shot("count");
     pass_time(COUNT_MS - 500);
-    assert(app.mode == PLAY && app.count == 1 && app.left == 60000);
+    assert(app.mode == PLAY && app.count == 1 && app.left == 60000 && app.cue == START);
     shot("play");
 
     send("k d 218");
     assert(app.flash == RIGHT && app.played[0].state == RIGHT);
+    assert(app.cue == CORRECT);
     shot("correct");
     send("k d 218"); /* a repeat, and presses while it shows, do nothing */
     send("k u 218");
@@ -162,6 +166,7 @@ static void check_round(void)
     assert(app.count == 3 && app.played[1].state == PASSED && !app.flash);
     pass_time(400);
     send("w 70");
+    assert(app.cue == PASS);
     shot("pass");
     pass_time(TURN_MS + 300);
     assert(app.count == 4 && app.played[2].state == PASSED);
@@ -188,7 +193,14 @@ static void check_round(void)
     pass_time(100);
     assert(app.left == left - 100);
 
-    pass_time(60000);
+    int ticks = 0, buzzers = 0; /* one for each of the last five seconds, then the end's */
+    for (int i = 0; i < 1200; ++i) {
+        app.cue = 0;
+        pass_time(50);
+        ticks += app.cue == TICK;
+        buzzers += app.cue == BUZZER;
+    }
+    assert(ticks == 5 && buzzers == 1);
     assert(app.mode == RESULTS && round_points(&app) == 2 && app.new_best);
     assert(app.played[app.count - 1].state == OPEN);
     turn(4);
@@ -328,13 +340,20 @@ static void check_mix_and_settings(void)
     fresh();
     turn(2);
     centre();
+    turn(6);
     shot("settings");
+    turn(-6);
     centre();
     assert(app.saved.time == 2);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         turn(1);
         centre();
     }
+    assert(app.saved.quiet);
+    app.cue = 0;
+    turn(-1);
+    centre();
+    assert(!app.saved.quiet && app.cue == CORRECT);
     assert(app.saved.act && app.saved.costs && app.saved.gold && !app.saved.taps);
     back();
     turn(3);
