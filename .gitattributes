@@ -1,0 +1,3 @@
+q2app text eol=lf
+Makefile text eol=lf
+gen/* linguist-generated
