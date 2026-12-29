@@ -33,7 +33,7 @@ static void back(void) { send("k d 170"); now += 40; send("k u 170"); }
 static void turn(int rows) /* clockwise */
 {
     char m[16];
-    snprintf(m, sizeof m, "w %d", -14 * rows);
+    snprintf(m, sizeof m, "w %d", -28 * rows);
     send(m);
     pass_time(1500);
 }
@@ -245,6 +245,32 @@ static void check_round(void)
     assert(app.count == 1);
 }
 
+static void check_wheel(void)
+{
+    /* a row for each step of travel, in any portions; a turn back starts afresh */
+    fresh();
+    centre();
+    for (int i = 0; i < 27; ++i)
+        send("w -1"), now += 10;
+    assert(app.sel == 0);
+    send("w -1");
+    assert(app.sel == 1);
+    send("w -27"), send("w 27"), send("w -27");
+    assert(app.sel == 1);
+    app.wheel_step = 14; /* 100% sensitivity */
+    send("w -2");
+    assert(app.sel == 3 && app.wheel == 1);
+    /* slow turns are exact for as long as they last; a long quick spin crosses the whole list */
+    fresh();
+    centre();
+    for (int i = 0; i < 30; ++i)
+        send("w -28"), pass_time(300);
+    assert(app.sel == 30);
+    for (int i = 0; i < 60; ++i)
+        send("w -14"), pass_time(50);
+    assert(app.sel == app.card_count - 1);
+}
+
 static void check_teams(void)
 {
     fresh();
@@ -429,7 +455,7 @@ static void check_words(void)
 
 static void check_noise(void)
 {
-    static const char *const good[] = {"k d 218", "k u 218", "k d 170", "k u 170", "w -14", "w 70", "w -70",
+    static const char *const good[] = {"k d 218", "k u 218", "k d 170", "k u 170", "w -28", "w 70", "w -70",
                                        "t d 90 200", "t u 90 200", "t m 90 90", "t d 300 150", "t u 300 150"};
     for (int seed = 1; seed < 12; ++seed) {
         fresh();
@@ -464,6 +490,7 @@ int main(int argc, char **argv)
     now = 0xffff0000u; /* the clock wraps on the way */
     check_own();
     check_round();
+    check_wheel();
     check_teams();
     check_mix_and_settings();
     check_words();

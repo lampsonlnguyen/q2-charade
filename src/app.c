@@ -2,7 +2,7 @@
  * Charades: the rules, the menus and the controls. No libc, no clock and no files of its own. */
 #include "app.h"
 
-enum { KEY_RETURN = 170, KEY_CENTRE = 218, WHEEL_STEP = 14, WHEEL_PASS = 60, WHEEL_REST_MS = 250,
+enum { KEY_RETURN = 170, KEY_CENTRE = 218, WHEEL_PASS = 60, WHEEL_REST_MS = 250,
        HOLD_MS = 500, TAP_MS = 700, TAP_PX = 18, SPLASH_MS = 1300, MAGIC = 0x31484351 };
 
 static const short times[TIMES] = {30, 60, 90, 120, 180, 0};
@@ -681,12 +681,23 @@ static int turned(struct app *app, int travel)
         answer(app, PASSED);
         return 1;
     }
+    /* A long spin speeds up, as Q2 Pod's own lists do. */
+    int way = travel > 0 ? 1 : -1;
+    if (rest > WHEEL_REST_MS || way != app->wheel_way)
+        app->wheel_run_at = app->now;
+    if (way != app->wheel_way)
+        app->wheel = 0;
+    app->wheel_way = way;
+    u32 run = app->now - app->wheel_run_at;
     int count = app->mode == DECK_LIST ? app->card_count : menu_count(app);
     if (!count)
         return 0;
     app->wheel -= travel; /* clockwise is negative, and goes down */
-    int steps = app->wheel / WHEEL_STEP, sel = app->sel + steps;
-    app->wheel %= WHEEL_STEP;
+    int steps = app->wheel / app->wheel_step;
+    app->wheel %= app->wheel_step;
+    if (app->mode == DECK_LIST || app->mode == RESULTS)
+        steps *= run > 1600 ? 4 : run > 800 ? 2 : 1;
+    int sel = app->sel + steps;
     if (sel < 0 || sel >= count) {
         sel = sel < 0 ? 0 : count - 1;
         app->wheel = 0; /* so turning back answers at once */
@@ -924,6 +935,7 @@ int app_tick(struct app *app, u32 now)
 void app_init(struct app *app, u32 seed)
 {
     app->mode = HOME;
+    app->wheel_step = 28;
     app->rng = seed ? seed : 1;
     app->saved.magic = MAGIC;
     app->saved.decks = decks_hash();

@@ -31,14 +31,14 @@ The Q2 has no motion sensor, so there is no tilting. These controls work without
 | Control | During a round | Elsewhere |
 | --- | --- | --- |
 | Centre | Got it | Choose; hold on a deck to add it to My Mix |
-| Wheel, a firm third of a turn | Pass | Move the selection |
+| Wheel, a firm third of a turn | Pass | Move the selection, faster on a long spin |
 | Tap the right or left half | Got it, or pass | Tap to choose, drag to scroll |
 | Return | Pause | Back |
 | Hold Return | Close the app | Close the app |
 
 Your music keeps playing, and Play/Pause and the side buttons still control it. The game's own sound is the Q2's buzzer, clicking through the case: the countdown, one click for a pass, two for a correct answer, each of the last five seconds, and a rattle when time is up. It works alongside music and with headphones in. Turn it off in Settings.
 
-**Settings**: round time (30 seconds to 3 minutes, or no limit), clues (say anything, or act only), whether a pass costs a point, golden cards worth two, screen taps, the buzzer, and a reset for played words. Light and dark follow Q2 Pod.
+**Settings**: round time (30 seconds to 3 minutes, or no limit), clues (say anything, or act only), whether a pass costs a point, golden cards worth two, screen taps, the buzzer, and a reset for played words. Light and dark, and Wheel Sensitivity in menus, follow Q2 Pod.
 
 ## Your own decks
 
@@ -59,7 +59,7 @@ Extract `q2-charade.zip` to the root of the SD card, so it holds `.charade/q2app
 
 ## Root access
 
-Only root may open the buzzer (`/dev/mcu`), so `q2app` says `root=1`. The program opens the screen and the buzzer, then becomes Q2 Pod's ordinary app user for good, before it reads a file, takes input or does anything else. The buzzer is handed to a small helper process that holds nothing else and ends with the game. The game changes nothing outside its own folder and never uses the network. Without root it plays the same, silently.
+Only root may open the buzzer (`/dev/mcu`), so `q2app` says `root=1`. The program opens the screen and the buzzer, then becomes Q2 Pod's ordinary app user for good, before it reads a file, takes input or does anything else. The buzzer is handed to a small helper process (the same program, started as `q2-charade buzzer`) that holds nothing else and ends with the game. The game changes nothing outside its own folder and never uses the network. Without root it plays the same, silently.
 
 ## Build
 

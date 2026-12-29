@@ -41,6 +41,7 @@ struct app {
     struct saved saved;
     int dirty;                       /* saved wants writing */
     int light;                       /* the theme */
+    int wheel_step;                  /* travel for a row: 28 of a turn's 200 at Q2 Pod's usual 50% */
     u32 rng, now;
 
     /* the user's own decks: lines of text files */
@@ -70,7 +71,8 @@ struct app {
     int team_game, turn, score[TEAMS_MAX];
 
     int centre, centre_mode, back, wheel, wheel_spent;
-    u32 centre_at, wheel_at, input_at;
+    int wheel_way;
+    u32 centre_at, wheel_at, wheel_run_at, input_at;
     int touch, touch_mode, touch_x, touch_y, touch_scroll, dragged;
     u32 touch_at;
 };

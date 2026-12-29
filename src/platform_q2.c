@@ -15,8 +15,8 @@ __asm__(".text\n.set noreorder\n.globl sc\nsc:\n"
         "lw $4, 0($29)\naddiu $5, $29, 4\nli $8, -8\nand $29, $29, $8\naddiu $29, $29, -32\n"
         "jal q2_main\nnop\nmove $4, $2\nli $2, 4246\nsyscall\n1: b 1b\nnop\n.set reorder\n");
 
-enum { SYS_fork = 4002, SYS_setuid = 4023, SYS_setgid = 4046, SYS_geteuid = 4049, SYS_setgroups = 4081,
-       SYS_nanosleep = 4166, SYS_send = 4178, SYS_socketpair = 4184, SYS_prctl = 4192, SYS_exit = 4246,
+enum { SYS_fork = 4002, SYS_execve = 4011, SYS_setuid = 4023, SYS_setgid = 4046, SYS_geteuid = 4049,
+       SYS_dup2 = 4063, SYS_setgroups = 4081, SYS_nanosleep = 4166, SYS_send = 4178, SYS_socketpair = 4184, SYS_prctl = 4192, SYS_exit = 4246,
        SYS_read = 4003, SYS_write = 4004, SYS_open = 4005, SYS_close = 4006, SYS_unlink = 4010,
        SYS_rename = 4038, SYS_mkdir = 4039, SYS_ioctl = 4054, SYS_mmap = 4090, SYS_munmap = 4091,
        SYS_fsync = 4118, SYS_bind = 4169, SYS_recv = 4175, SYS_socket = 4183, SYS_poll = 4188,
@@ -164,42 +164,47 @@ static int drop_root(void)
     if (sc(SYS_geteuid, 0, 0, 0, 0, 0, 0) != 0)
         return 1;
     return !sc(SYS_setgroups, 1, (long)groups, 0, 0, 0, 0) && !sc(SYS_setgid, APP_UID, 0, 0, 0, 0, 0) &&
-           !sc(SYS_setuid, APP_UID, 0, 0, 0, 0, 0) && !sc(SYS_prctl, NO_NEW_PRIVS, 1, 0, 0, 0, 0) &&
-           sc(SYS_geteuid, 0, 0, 0, 0, 0, 0) == APP_UID;
+           !sc(SYS_setuid, APP_UID, 0, 0, 0, 0, 0) && !sc(SYS_prctl, NO_NEW_PRIVS, 1, 0, 0, 0, 0);
 }
 
-static void click_cues(int mcu, int cues) /* the helper: ends when the game does */
+/* The helper, "q2-charade buzzer": the buzzer is its 0 and the game's cues its 1. The game's end
+ * closes them, and that ends it. */
+static int click_cues(void)
 {
     static const struct { unsigned char clicks, gap_ms; } patterns[CUES] = {
         [TICK] = {1, 0}, [START] = {3, 60}, [CORRECT] = {2, 80}, [PASS] = {1, 0}, [BUZZER] = {8, 45}};
-    struct { const char *data; int size; unsigned timeout; } click = {"buzzer", 7, MCU_TIMEOUT_US};
     unsigned char cue;
     long n;
-    while ((n = sc(SYS_read, cues, (long)&cue, 1, 0, 0, 0)) == 1 || n == -EINTR) {
+    while ((n = sc(SYS_read, 1, (long)&cue, 1, 0, 0, 0)) == 1 || n == -EINTR) {
         if (n != 1 || cue >= CUES)
             continue;
         for (int i = 0; i < patterns[cue].clicks; ++i) {
+            struct { const char *data; int size; unsigned timeout; } click = {"buzzer", 7, MCU_TIMEOUT_US};
             long pause[2] = {0, patterns[cue].gap_ms * 1000000L};
             if (i)
                 sc(SYS_nanosleep, (long)pause, 0, 0, 0, 0, 0);
-            if (sc(SYS_ioctl, mcu, (long)MCU_WRITE, (long)&click, 0, 0, 0) <= 0)
+            if (sc(SYS_ioctl, 0, (long)MCU_WRITE, (long)&click, 0, 0, 0) <= 0)
                 break;
         }
     }
+    return 0;
 }
 
-static void start_clicker(int mcu, int fb)
+/* The helper is this program started again, so it has none of the game's memory, and every other
+ * file is closed on the way (O_CLOEXEC). */
+static void start_clicker(int mcu)
 {
     int ends[2];
     if (mcu < 0)
         return; /* no root, or no buzzer: the game is silent */
-    if (!sc(SYS_socketpair, 1, 2, 0, (long)ends, 0, 0)) { /* AF_UNIX, MIPS SOCK_STREAM */
+    if (!sc(SYS_socketpair, 1, 2 | O_CLOEXEC, 0, (long)ends, 0, 0)) { /* AF_UNIX, MIPS SOCK_STREAM */
         long pid = sc(SYS_fork, 0, 0, 0, 0, 0, 0);
         if (!pid) {
-            sc(SYS_close, fb, 0, 0, 0, 0, 0);
-            sc(SYS_close, ends[0], 0, 0, 0, 0, 0);
-            click_cues(mcu, ends[1]);
-            sc(SYS_exit, 0, 0, 0, 0, 0, 0);
+            const char *path = q2_app_path("q2-charade");
+            const char *argv[] = {path, "buzzer", 0}, *environment[] = {0};
+            if (sc(SYS_dup2, mcu, 0, 0, 0, 0, 0) == 0 && sc(SYS_dup2, ends[1], 1, 0, 0, 0, 0) == 1)
+                sc(SYS_execve, (long)path, (long)argv, (long)environment, 0, 0, 0);
+            sc(SYS_exit, 127, 0, 0, 0, 0, 0);
         }
         sc(SYS_close, ends[1], 0, 0, 0, 0, 0);
         if (pid > 0)
@@ -259,47 +264,41 @@ static int screen_light(const u32 *pixels, unsigned stride)
     return bright > count / 2;
 }
 
-static int config_light(int fallback)
+/* A whole number from Q2 Pod's settings, or the fallback. */
+static int setting(const char *section, const char *key, int fallback)
 {
-    char data[4096];
-    int fd = (int)sc(SYS_open, (long)"/mnt/data/config.ini", O_CLOEXEC, 0, 0, 0, 0);
-    if (fd < 0)
+    static long size = -2; /* read once: file_text serves the own decks after this */
+    if (size == -2)
+        size = read_file("/mnt/data/config.ini", file_text, sizeof file_text - 1);
+    if (size < 0)
         return fallback;
-    long n = sc(SYS_read, fd, (long)data, sizeof data - 1, 0, 0, 0);
-    sc(SYS_close, fd, 0, 0, 0, 0, 0);
-    if (n <= 0)
-        return fallback;
-    data[n] = 0;
-    int ipod = 0;
-    for (char *p = data; *p;) {
-        char *end = p;
-        while (*end && *end != '\n')
-            ++end;
-        char *q = p;
-        while (q < end && (*q == ' ' || *q == '\t'))
-            ++q;
-        if (q < end && *q == '[') {
-            const char tag[] = "[IPOD]";
-            int i = 0;
-            while (i < 6 && q + i < end && q[i] == tag[i])
-                ++i;
-            ipod = i == 6;
-        } else if (ipod && end - q >= 5 && q[0] == 'L' && q[1] == 'I' &&
-                   q[2] == 'G' && q[3] == 'H' && q[4] == 'T') {
-            q += 5;
-            while (q < end && (*q == ' ' || *q == '\t'))
+    file_text[size] = 0;
+    int inside = 0;
+    for (const char *p = file_text; *p;) {
+        while (*p == ' ' || *p == '\t')
+            ++p;
+        const char *want = *p == '[' ? section : key;
+        const char *q = *p == '[' ? p + 1 : p;
+        while (*want && *q == *want)
+            ++q, ++want;
+        if (*p == '[') {
+            inside = !*want && *q == ']';
+        } else if (inside && !*want) {
+            while (*q == ' ' || *q == '\t')
                 ++q;
-            if (q < end && *q++ == '=') {
-                while (q < end && (*q == ' ' || *q == '\t'))
+            if (*q++ == '=') {
+                while (*q == ' ' || *q == '\t')
                     ++q;
-                if (q < end && *q == '0')
-                    return 0;
-                if (q < end && *q == '1')
-                    return 1;
-                return fallback;
+                int n = 0, digits = 0;
+                for (; *q >= '0' && *q <= '9' && digits < 5; ++q, ++digits)
+                    n = n * 10 + *q - '0';
+                return digits ? n : fallback;
             }
         }
-        p = *end ? end + 1 : end;
+        while (*p && *p != '\n')
+            ++p;
+        if (*p)
+            ++p;
     }
     return fallback;
 }
@@ -317,13 +316,15 @@ static void show(u32 *to, unsigned stride)
 
 int q2_main(int argc, char **argv)
 {
+    if (argc == 2 && argv[1][0] == 'b') /* Q2 Pod itself gives this game no arguments */
+        return click_cues();
     /* The two devices, then never root again. */
     int fb = (int)sc(SYS_open, (long)"/dev/fb0", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
     int mcu = (int)sc(SYS_open, (long)"/dev/mcu", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
     if (!drop_root())
         return 126;
-    start_clicker(mcu, fb);
     q2_app_dir_init(argc, argv);
+    start_clicker(mcu);
     unsigned var[40], fix[17];
     if (fb < 0 || sc(SYS_ioctl, fb, FBIOGET_VSCREENINFO, (long)var, 0, 0, 0) ||
         sc(SYS_ioctl, fb, FBIOGET_FSCREENINFO, (long)fix, 0, 0, 0))
@@ -347,8 +348,11 @@ int q2_main(int argc, char **argv)
 
     long clock[2] = {0};
     sc(SYS_clock_gettime, 0, (long)clock, 0, 0, 0, 0);
-    app.light = config_light(screen_light(memory + front * stride, stride));
     app_init(&app, (u32)clock[0] * 2654435761u ^ (u32)clock[1]);
+    int light = setting("IPOD", "LIGHT", 2), percent = setting("Q2POD", "WHEELSENSITIVITY", 50);
+    app.light = light < 2 ? light : screen_light(memory + front * stride, stride);
+    if (percent >= 10 && percent <= 200)
+        app.wheel_step = 28 * 50 / percent;
     load();
     load_own_decks();
     app_start(&app);

@@ -17,9 +17,14 @@ open(CARD + '/userdata/decks/notes.md', 'w').write('no\n')
 open(CARD + '/q2-charade', 'w').close()
 
 
+CONFIG = b'[SYSTEM]\nLIGHT=1\n' + b'; long\n' * 900 + b'[IPOD]\r\nLIGHT=0\r\n[Q2POD]\nWHEELSENSITIVITY=50\n'
+
+
 class Run:
-    def __init__(self, script, uid=0, cues=None):
-        """script: (ms to wait, message) pairs. cues: be the buzzer's helper, sent these."""
+    def __init__(self, script, uid=0, cues=None, child=False):
+        """script: (ms to wait, message) pairs. cues: be the buzzer's helper, sent these.
+        child: be the fork that becomes it."""
+        self.child, self.execed = child, None
         self.uid, self.cues, self.sent, self.clicks, self.steps = uid, cues, b'', 0, []
         self.now, self.script, self.files, self.next_fd = 1000, list(script), {}, 10
         self.at, self.pans, self.frames, self.code, self.log = self.now, 0, [], None, []
@@ -39,14 +44,17 @@ class Run:
             uc.mem_write(va, elf[off:off + filesz])
         uc.mem_map(FB, (STRIDE * 750 + 4095) & ~4095)
         uc.mem_map(STACK - 0x100000, 0x101000)
-        strings = [b'q2-charade\0', b'Q2_APP_DIR=' + APP.encode() + b'\0']
+        if cues is not None:
+            self.files.update({0: 'mcu', 1: 'cues'})
+        args = [b'q2-charade'] + [b'buzzer'] * (cues is not None)
+        strings = [s + b'\0' for s in args + [b'Q2_APP_DIR=' + APP.encode()]]
         at, where = STACK, []
         for s in strings:
             uc.mem_write(at, s)
             where.append(at)
             at += len(s)
         sp = STACK - 64
-        uc.mem_write(sp, struct.pack('<5I', 1, where[0], 0, where[1], 0))
+        uc.mem_write(sp, struct.pack(f'<{len(where) + 3}I', len(args), *where[:-1], 0, where[-1], 0))
         uc.reg_write(M.UC_MIPS_REG_29, sp)
         # Each syscall instruction is stepped over by hand.
         at = elf.find(b'\x0c\0\0\0', 0)
@@ -100,6 +108,9 @@ class Run:
                     step = (19 + len(raw) + 7) & ~7
                     f += (struct.pack('<QqHB', 1, 0, step, 8) + raw).ljust(step, b'\0')
                 f = [f]
+            elif p.endswith('_mnt_data_config.ini'):
+                import io
+                f = io.BytesIO(CONFIG)
             else:
                 f = open(p, 'wb' if b & 3 else 'rb')
             self.files[fd] = f
@@ -141,11 +152,20 @@ class Run:
         elif n == 4184:
             assert self.uid
             self.files[self.next_fd], self.files[self.next_fd + 1] = 'ours', 'cues'
+            assert b & 0x80000, 'the socket would be inherited'
             uc.mem_write(d, struct.pack('<2I', self.next_fd, self.next_fd + 1))
             self.next_fd += 2
         elif n == 4002:
             assert 'socket' not in self.files.values()
-            return 99 if self.cues is None else 0
+            return 0 if self.child else 99
+        elif n == 4063:
+            assert self.child
+            self.files[b] = self.files[a]
+            return b
+        elif n == 4011:
+            self.execed = [self.text(a)] + [self.text(x) for x in struct.unpack('<3I', uc.mem_read(b, 12)) if x]
+            self.code = 0
+            uc.emu_stop()
         elif n == 4178:
             assert self.files[a] == 'ours'
             self.sent += bytes(uc.mem_read(b, c))
@@ -208,7 +228,7 @@ class Run:
 press = lambda wait, key: [(wait, f'k d {key}'), (60, f'k u {key}')]
 CENTRE, RETURN = 218, 170
 # Play; down to the last built-in deck; a round to its end, one word passed; its results; home; out
-script = press(100, CENTRE) + [(100, 'w -2000'), (500, 'w 42')] + press(900, CENTRE) + press(100, CENTRE)
+script = press(100, CENTRE) + [(100, 'w -4000'), (500, 'w 84')] + press(900, CENTRE) + press(100, CENTRE)
 script += press(3500, CENTRE) + [(600, 'w 90')] + press(400, CENTRE)
 script += press(70000, CENTRE) + press(300, RETURN) + press(300, RETURN) + press(300, RETURN) + press(300, RETURN)
 run = Run(script)
@@ -219,7 +239,10 @@ assert not os.path.exists(CARD + '/userdata/state.new')
 assert run.uid == 1000 and run.steps == [4081, 4046, 4023, 4192] and 'mcu' not in run.files.values()
 TICK, START, CORRECT, PASS, BUZZER = 1, 2, 3, 4, 5
 assert list(run.sent) == [TICK] * 3 + [START, CORRECT, PASS] + [TICK] * 5 + [BUZZER], list(run.sent)
-helper = Run([], cues=run.sent)
+child = Run([], child=True)
+assert child.execed == [APP + '/q2-charade', APP + '/q2-charade', 'buzzer'] and child.uid == 1000
+assert child.files[0] == 'mcu' and child.files[1] == 'cues'
+helper = Run([], uid=1000, cues=run.sent)
 assert helper.code == 0 and helper.clicks == 3 + 3 + 2 + 1 + 5 + 8, helper.clicks
 assert 'fb' not in helper.files.values() and 'ours' not in helper.files.values()
 again = Run(press(100, RETURN), uid=1000)  # started without root: silent, and it still plays
